@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#090d1b">
+  <title>Magnet Mayhem — Browser Game</title>
+  <style>
+    :root { color-scheme: dark; font-family: Inter, ui-sans-serif, system-ui, sans-serif; }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 24px; color: #eff6ff; background: radial-gradient(ellipse at top, #1b2750 0, #090d1b 62%); }
+    main { width: min(900px, 100%); }
+    header { display: flex; align-items: end; justify-content: space-between; gap: 16px; margin-bottom: 14px; }
+    h1 { margin: 0; font-size: clamp(1.5rem, 4vw, 2.35rem); letter-spacing: -.04em; }
+    .tag { color: #f472b6; text-transform: uppercase; letter-spacing: .16em; font-size: .72rem; font-weight: 800; }
+    #score { color: #a9b9db; font-weight: 700; text-align: right; white-space: nowrap; }
+    .frame { position: relative; overflow: hidden; border: 1px solid #35446c; border-radius: 18px; box-shadow: 0 24px 80px #0008; background: #080d20; }
+    canvas { display: block; width: 100%; height: auto; touch-action: none; }
+    #overlay { position: absolute; inset: 0; display: grid; place-items: center; padding: 24px; text-align: center; background: #080d20b8; backdrop-filter: blur(5px); }
+    #overlay.hidden { display: none; }
+    .card { max-width: 440px; padding: 25px; border: 1px solid #52628b; border-radius: 16px; background: #101a34e8; }
+    .card h2 { margin: 0 0 8px; font-size: 1.8rem; }
+    .card p { color: #bbc9e7; line-height: 1.55; }
+    button { border: 0; border-radius: 999px; padding: 12px 22px; color: #06101c; background: #f472b6; font-weight: 900; cursor: pointer; }
+    footer { display: flex; justify-content: space-between; gap: 12px; margin-top: 12px; color: #9caaca; font-size: .86rem; }
+    @media (max-width: 540px) { body { padding: 12px; } header, footer { align-items: start; flex-direction: column; } #score { text-align: left; } }
+  </style>
+</head>
+<body>
+<main>
+  <header><div><div class="tag">Toggle magnetic polarity to pull in good parts and repel scrap. arcade</div><h1>Magnet Mayhem</h1></div><div id="score">Score 0 · Best 0</div></header>
+  <section class="frame" aria-label="Game area">
+    <canvas id="game" width="800" height="480" aria-label="Magnet Mayhem game canvas"></canvas>
+    <div id="overlay"><div class="card"><h2 id="headline">Ready?</h2><p id="message">Catcher</p><button id="start">Start game</button></div></div>
+  </section>
+  <footer><span>Move with mouse or arrows</span><span>Press P to pause · R to restart</span></footer>
+</main>
+<script>
+// Magnet Mayhem — a self-contained arcade game.
+// The tuning values below give this game its own pace and color identity.
+const CONFIG = {
+  title: "Magnet Mayhem", mode: "catcher", accent: "#f472b6", secondary: "#60a5fa",
+  description: "Catcher", speed: 2.54, spawn: 67, bonus: 2
+};
+const canvas = document.querySelector("#game");
+const ctx = canvas.getContext("2d");
+const overlay = document.querySelector("#overlay");
+const scoreLabel = document.querySelector("#score");
+const keys = new Set();
+const W = canvas.width, H = canvas.height;
+let player, objects, shots, score, best, frame, running, paused, pointerX, ball;
+best = Number(localStorage.getItem("best-magnet-mayhem") || 0);
+function freshGame() {
+  player = { x: W / 2, y: H - 58, w: 34, h: 34, vy: 0, dir: 1, inv: 0 };
+  objects = []; shots = []; score = 0; frame = 0; running = true; paused = false; pointerX = null;
+  ball = { x: W / 2, y: H / 2, vx: 3.2, vy: 3.7, r: 9 };
+  overlay.classList.add("hidden"); updateScore(); requestAnimationFrame(loop);
+}
+function updateScore() {
+  scoreLabel.textContent = `Score ${score} · Best ${best}`;
+}
+function endGame() {
+  running = false; best = Math.max(best, score);
+  localStorage.setItem("best-magnet-mayhem", String(best)); updateScore();
+  document.querySelector("#headline").textContent = "Run complete";
+  document.querySelector("#message").textContent = `You scored ${score}. ${CONFIG.description}`;
+  document.querySelector("#start").textContent = "Play again";
+  overlay.classList.remove("hidden");
+}
+function spawnObject() {
+  const good = Math.random() < .66;
+  objects.push({ x: 28 + Math.random() * (W - 56), y: -24, r: good ? 10 + Math.random() * 8 : 13,
+    good, vx: (Math.random() - .5) * 2.8, phase: Math.random() * 7 });
+}
+function movePlayer() {
+  const step = 6.5;
+  if (keys.has("ArrowLeft") || keys.has("a")) player.x -= step;
+  if (keys.has("ArrowRight") || keys.has("d")) player.x += step;
+  if (pointerX !== null) player.x += (pointerX - player.x) * .18;
+  if (keys.has("ArrowUp") || keys.has("w")) player.y -= step;
+  if (keys.has("ArrowDown") || keys.has("s")) player.y += step;
+  player.x = Math.max(player.w / 2, Math.min(W - player.w / 2, player.x));
+  player.y = Math.max(player.h / 2, Math.min(H - player.h / 2, player.y));
+  if (CONFIG.mode === "paddle") player.y = H - 35;
+}
+function update() {
+  frame++; movePlayer();
+  if (CONFIG.mode === "paddle") {
+    ball.x += ball.vx; ball.y += ball.vy;
+    if (ball.x < ball.r || ball.x > W - ball.r) ball.vx *= -1;
+    if (ball.y < ball.r) { ball.vy = Math.abs(ball.vy); score += CONFIG.bonus; }
+    if (ball.vy > 0 && ball.y + ball.r >= player.y - player.h / 2 && ball.y < player.y && Math.abs(ball.x - player.x) < player.w * 1.35) {
+      ball.vy = -Math.abs(ball.vy) - .04; ball.vx += (ball.x - player.x) * .035; score += CONFIG.bonus;
+    }
+    if (ball.y > H + 10) { endGame(); return; }
+    if (frame % 12 === 0) score++;
+    updateScore(); return;
+  }
+  if (frame % Math.max(18, CONFIG.spawn - Math.floor(score / 8)) === 0) spawnObject();
+  if (CONFIG.mode === "runner" && (keys.has(" ") || keys.has("ArrowUp")) && player.y >= H - 62) player.vy = -13;
+  if (CONFIG.mode === "runner") { player.vy += .58; player.y = Math.min(H - 42, player.y + player.vy); if (player.y >= H - 42) player.vy = 0; }
+  if (CONFIG.mode === "shooter" && keys.has(" ") && frame % 10 === 0) shots.push({ x: player.x, y: player.y - 22, r: 5 });
+  for (const shot of shots) shot.y -= 9;
+  shots = shots.filter(shot => shot.y > -10);
+  for (const item of objects) {
+    item.y += CONFIG.speed + score * .018; item.x += item.vx; item.phase += .06;
+    if (item.x < item.r || item.x > W - item.r) item.vx *= -1;
+    if (CONFIG.mode === "runner") item.y = H - 48 + Math.sin(item.phase) * 3;
+    const dx = item.x - player.x, dy = item.y - player.y;
+    if (Math.hypot(dx, dy) < item.r + 19) {
+      if (item.good) { score += CONFIG.bonus; item.y = H + 100; }
+      else if (player.inv <= 0) { endGame(); return; }
+    }
+    if (CONFIG.mode === "shooter") for (const shot of shots) {
+      if (Math.hypot(item.x - shot.x, item.y - shot.y) < item.r + shot.r) {
+        item.y = H + 100; shot.y = -100; score += item.good ? CONFIG.bonus : 2;
+      }
+    }
+    if (item.y > H + 30 && item.good) score++;
+  }
+  objects = objects.filter(item => item.y < H + 80);
+  if (frame % 12 === 0) { score++; updateScore(); }
+}
+function drawBackground() {
+  const gradient = ctx.createLinearGradient(0, 0, W, H);
+  gradient.addColorStop(0, "#0c1730"); gradient.addColorStop(1, "#11112a");
+  ctx.fillStyle = gradient; ctx.fillRect(0, 0, W, H);
+  ctx.strokeStyle = "#a8c5ff10"; ctx.lineWidth = 1;
+  for (let x = 0; x < W; x += 40) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke(); }
+  for (let y = 0; y < H; y += 40) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); }
+  for (let i = 0; i < 40; i++) { const x = (i * 97 + frame * .22) % W, y = (i * 53 + frame * .45) % H; ctx.fillStyle = "#ffffff55"; ctx.fillRect(x, y, 2, 2); }
+}
+function draw() {
+  drawBackground();
+  ctx.save(); ctx.shadowBlur = 24; ctx.shadowColor = CONFIG.accent;
+  ctx.fillStyle = CONFIG.accent; ctx.beginPath(); ctx.roundRect(player.x - player.w/2, player.y - player.h/2, player.w, player.h, 10); ctx.fill();
+  ctx.shadowBlur = 0; ctx.fillStyle = "#091020"; ctx.beginPath(); ctx.arc(player.x + 5, player.y - 3, 3, 0, Math.PI * 2); ctx.fill(); ctx.restore();
+  for (const item of objects) {
+    ctx.save(); ctx.shadowBlur = 18; ctx.shadowColor = item.good ? CONFIG.secondary : "#ff526d";
+    ctx.fillStyle = item.good ? CONFIG.secondary : "#ff526d"; ctx.beginPath(); ctx.arc(item.x, item.y, item.r, 0, Math.PI * 2); ctx.fill(); ctx.restore();
+  }
+  ctx.fillStyle = "#fff6"; for (const shot of shots) { ctx.beginPath(); ctx.arc(shot.x, shot.y, shot.r, 0, Math.PI * 2); ctx.fill(); }
+  ctx.fillStyle = "#dce8ff99"; ctx.font = "12px system-ui"; ctx.fillText(`${CONFIG.title.toUpperCase()}  /  ${CONFIG.mode.toUpperCase()}`, 18, 24);
+}
+function loop() {
+  if (!running || paused) return;
+  update(); draw(); if (running) requestAnimationFrame(loop);
+}
+document.querySelector("#start").addEventListener("click", freshGame);
+window.addEventListener("keydown", event => {
+  if ([" ", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(event.key)) event.preventDefault();
+  keys.add(event.key);
+  if (event.key.toLowerCase() === "r") freshGame();
+  if (event.key.toLowerCase() === "p" && running) { paused = !paused; if (!paused) requestAnimationFrame(loop); }
+});
+window.addEventListener("keyup", event => keys.delete(event.key));
+canvas.addEventListener("pointermove", event => { const box = canvas.getBoundingClientRect(); pointerX = (event.clientX - box.left) * W / box.width; });
+canvas.addEventListener("pointerleave", () => { pointerX = null; });
+canvas.addEventListener("pointerdown", event => {
+  if (CONFIG.mode !== "target") return;
+  const box = canvas.getBoundingClientRect();
+  const x = (event.clientX - box.left) * W / box.width;
+  const y = (event.clientY - box.top) * H / box.height;
+  let bestIndex = -1, bestDistance = Infinity;
+  objects.forEach((item, index) => { const distance = Math.hypot(item.x - x, item.y - y); if (distance < bestDistance) { bestDistance = distance; bestIndex = index; } });
+  if (bestIndex >= 0 && bestDistance < 55) { objects.splice(bestIndex, 1); score += CONFIG.bonus; updateScore(); }
+});
+window.addEventListener("blur", () => keys.clear());
+drawBackground(); draw(); updateScore();
+</script>
+</body>
+</html>
