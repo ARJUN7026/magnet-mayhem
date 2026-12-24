@@ -13,5 +13,5 @@ Move with mouse or arrows. Press **P** to pause and **R** to restart. Your best 
 ## Project
 
 - Game type: Toggle magnetic polarity to pull in good parts and repel scrap.
-- Source: `index.html` (self-contained HTML, CSS, and JavaScript)
+- Source: `index.html` (self-contained browser technologies)
 - License: MIT
